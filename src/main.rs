@@ -158,7 +158,9 @@ impl App {
             Status::Reply(ms) if *ms < 1000 => {
                 let severity =
                     (*ms as f32 - NORMAL_UP_TO_MS as f32) / (RED_FROM_MS - NORMAL_UP_TO_MS) as f32;
-                (ms.to_string(), Some("ms"), severity)
+                // At least two digits, so the icon doesn't change width
+                // as the ping crosses 10 ms.
+                (format!("{ms:02}"), Some("ms"), severity)
             }
             Status::Reply(ms) => ((ms / 1000).to_string(), Some("s"), 1.0),
             Status::Timeout => ("×".to_string(), None, 1.0),

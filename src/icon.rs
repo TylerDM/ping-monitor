@@ -288,8 +288,9 @@ mod tests {
         let font = crate::fonts::load("Segoe UI Variable Text", 400)
             .or_else(|| crate::fonts::load("Segoe UI", 400))
             .expect("a Segoe UI font");
-        let mut cases: Vec<(String, Option<&str>)> =
-            (1..1000).map(|ms| (ms.to_string(), Some("ms"))).collect();
+        let mut cases: Vec<(String, Option<&str>)> = (1..1000)
+            .map(|ms| (format!("{ms:02}"), Some("ms")))
+            .collect();
         cases.push(("<1".into(), Some("ms")));
         cases.extend((1..10).map(|s| (s.to_string(), Some("s"))));
 
