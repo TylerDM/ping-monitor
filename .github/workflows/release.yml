@@ -6,6 +6,13 @@ name: Release
 # The asset is always named PingMonitor.msi, so
 #   https://github.com/TylerDM/ping-monitor/releases/latest/download/PingMonitor.msi
 # is a permanent link to the newest installer, and the in-app updater can find it.
+#
+# The same run builds the Store's MSIX package and, when the repository
+# variable STORE_PUBLISH is "true", uploads it to Partner Center as a new
+# submission and sends it for certification. That needs four repository
+# secrets from a Microsoft Entra app with the Manager role in Partner Center:
+# PARTNER_CENTER_TENANT_ID, PARTNER_CENTER_SELLER_ID, PARTNER_CENTER_CLIENT_ID
+# and PARTNER_CENTER_CLIENT_SECRET.
 
 on:
   push:
@@ -41,6 +48,19 @@ jobs:
         shell: pwsh
         run: ./scripts/build-msi.ps1
 
+      # Reuses the release build above, so this only stages and packs.
+      - name: Build MSIX
+        shell: pwsh
+        run: ./scripts/build-msix.ps1
+
+      # The MSIX is unsigned (the Store signs it), so it is a workflow
+      # artifact for the store job, not a release asset people could download.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: msix
+          path: target/msix/PingMonitor.msix
+          if-no-files-found: error
+
       - name: Publish release
         shell: pwsh
         env:
@@ -49,3 +69,54 @@ jobs:
           gh release create $env:GITHUB_REF_NAME target/wix/PingMonitor.msi
           --title "Ping Tray Monitor $($env:GITHUB_REF_NAME.TrimStart('v'))"
           --generate-notes
+
+  store:
+    name: Submit to the Microsoft Store
+    needs: release
+    if: vars.STORE_PUBLISH == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: msix
+          path: target/msix
+
+      # The Store CLI runs on the .NET 9 Desktop Runtime.
+      - name: Make sure the .NET 9 Desktop Runtime is installed
+        shell: pwsh
+        run: |
+          if (-not (dotnet --list-runtimes 2>$null | Select-String '^Microsoft\.WindowsDesktop\.App 9\.')) {
+            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+            & "$env:RUNNER_TEMP\dotnet-install.ps1" -Runtime windowsdesktop -Channel 9.0 -InstallDir "$env:ProgramFiles\dotnet"
+          }
+
+      - uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Sign in to Partner Center
+        shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: >
+          msstore reconfigure
+          --tenantId $env:TENANT_ID
+          --sellerId $env:SELLER_ID
+          --clientId $env:CLIENT_ID
+          --clientSecret $env:CLIENT_SECRET
+
+      # Creates a submission from the last published one with the new
+      # package, and commits it for certification. Partner Center refuses
+      # this while an earlier submission is still in certification.
+      - name: Submit the package
+        shell: pwsh
+        run: |
+          $storeId = (Get-Content installer/msix/store.json -Raw | ConvertFrom-Json).storeId
+          msstore publish target/msix/PingMonitor.msix --appId $storeId
+          if ($LASTEXITCODE -ne 0) { throw "msstore publish failed ($LASTEXITCODE)" }

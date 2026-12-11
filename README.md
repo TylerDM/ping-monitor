@@ -62,7 +62,9 @@ pwsh -File install.ps1
 
 ### Microsoft Store package
 
-`scripts/build-msix.ps1` builds `target\msix\PingMonitor.msix`, the package for the Microsoft Store, from the same exe. The manifest is `installer\msix\AppxManifest.xml`; `installer\msix\store.json` holds the package identity Partner Center assigned (Store ID `9NPD0ZHFHGTK`). The package is unsigned, because the Store signs it.
+`scripts/build-msix.ps1` builds `target\msix\PingMonitor.msix`, the package for the Microsoft Store, from the same exe. The manifest is `installer\msix\AppxManifest.xml`; `installer\msix\store.json` holds the package identity Partner Center assigned and the Store ID (`9NPD0ZHFHGTK`). The package is unsigned, because the Store signs it.
+
+The release workflow builds the package for every tag too. When the repository variable `STORE_PUBLISH` is `true`, its **Submit to the Microsoft Store** job uploads it to Partner Center as a new submission and sends it for certification. That job signs in with four repository secrets from a Microsoft Entra app that has the Manager role in Partner Center: `PARTNER_CENTER_TENANT_ID`, `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID` and `PARTNER_CENTER_CLIENT_SECRET`. Partner Center accepts one submission at a time, so the job fails if the previous one is still in certification; re-run it once that finishes.
 
 The exe notices when it runs from a package and behaves as a Store app should:
 

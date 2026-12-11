@@ -1,5 +1,6 @@
 {
-  "$comment": "The package identity Partner Center assigned (Apps and games > Ping Tray Monitor > Product identity). Store ID 9NPD0ZHFHGTK; package family name tylerdm.PingTrayMonitor_g92errej1jt9e.",
+  "$comment": "The package identity Partner Center assigned (Apps and games > Ping Tray Monitor > Product identity). Package family name tylerdm.PingTrayMonitor_g92errej1jt9e. The release workflow publishes to storeId.",
+  "storeId": "9NPD0ZHFHGTK",
   "identityName": "tylerdm.PingTrayMonitor",
   "publisher": "CN=D48DB1C6-F2EF-4552-8CB6-7C14543803C3",
   "publisherDisplayName": "tylerdm"

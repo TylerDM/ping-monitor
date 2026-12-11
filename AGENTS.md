@@ -66,6 +66,10 @@ WinHTTP, DirectWrite, the registry) go through the `windows` crate.
 - **Releases come from tags.** `scripts/release.ps1 X.Y.Z` bumps `Cargo.toml`,
   tags and pushes; the release workflow refuses a tag that doesn't match. The
   asset must stay named `PingMonitor.msi`: the updater looks for that name.
+  The same run builds the MSIX and, when the `STORE_PUBLISH` variable is
+  `true`, submits it to the Store with `msstore` (secrets
+  `PARTNER_CENTER_*`; Store ID in `installer/msix/store.json`). The MSIX is
+  unsigned, so it is never a release asset.
 - **One exe, two installs.** The MSI and the Store's MSIX package ship the
   same exe; `package::is_packaged()` tells them apart at run time. Packaged,
   the Store owns updates (no update check, menu item or prompt) and starting
