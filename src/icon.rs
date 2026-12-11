@@ -1,12 +1,7 @@
 use ab_glyph::{Font, FontVec, OutlinedGlyph, PxScale, Rect, ScaleFont, point};
 use std::ffi::c_void;
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject,
-};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 use windows::core::w;
 
 /// Text colour for a severity from 0 (fine) to 1 (bad): the taskbar's own text
@@ -232,56 +227,76 @@ pub fn render(
         }
     }
 
-    for (pixel, c) in rgba.chunks_exact_mut(4).zip(coverage) {
+    for (pixel, c) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
         pixel[..3].copy_from_slice(&rgb);
         pixel[3] = (c * 255.0).round() as u8;
     }
     rgba
 }
-/// Builds an HICON from straight-alpha RGBA pixels. The caller owns the icon.
-pub fn create_hicon(rgba: &[u8], size: u32) -> windows::core::Result<HICON> {
-    let side = size as i32;
-    unsafe {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: side,
-                biHeight: -side, // top-down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
-        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, rgba.len());
-        for (d, s) in dst.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
-            d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
+
+/// Encodes straight-alpha RGBA pixels as a one-image, 32-bit `.ico` file
+/// (the tray icon is loaded from a file).
+pub fn encode_ico(rgba: &[u8], size: u32) -> Vec<u8> {
+    const HEADER: u32 = 6 + 16; // ICONDIR + one ICONDIRENTRY
+    const BITMAP_HEADER: u32 = 40; // BITMAPINFOHEADER
+    // Monochrome AND mask rows are padded to 4 bytes. All zeros: alpha does the work.
+    let mask_stride = size.div_ceil(32) * 4;
+    let image_len = BITMAP_HEADER + size * size * 4 + mask_stride * size;
+    // In a directory entry, 0 means 256.
+    let entry_side = if size >= 256 { 0 } else { size as u8 };
+
+    let mut ico = Vec::with_capacity((HEADER + image_len) as usize);
+    ico.extend_from_slice(&0u16.to_le_bytes()); // reserved
+    ico.extend_from_slice(&1u16.to_le_bytes()); // type: icon
+    ico.extend_from_slice(&1u16.to_le_bytes()); // image count
+    ico.extend_from_slice(&[entry_side, entry_side, 0, 0]); // width, height, colours, reserved
+    ico.extend_from_slice(&1u16.to_le_bytes()); // planes
+    ico.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+    ico.extend_from_slice(&image_len.to_le_bytes());
+    ico.extend_from_slice(&HEADER.to_le_bytes()); // image offset
+
+    ico.extend_from_slice(&BITMAP_HEADER.to_le_bytes());
+    ico.extend_from_slice(&(size as i32).to_le_bytes());
+    // The height counts the colour bitmap and the mask together.
+    ico.extend_from_slice(&(2 * size as i32).to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes()); // planes
+    ico.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+    ico.extend_from_slice(&[0; 24]); // BI_RGB, image size, resolution, palette
+
+    // Bottom-up rows of BGRA.
+    for row in rgba.chunks_exact(size as usize * 4).rev() {
+        for &[r, g, b, a] in row.as_chunks::<4>().0 {
+            ico.extend_from_slice(&[b, g, r, a]);
         }
-
-        // Monochrome AND mask: rows are WORD-aligned. All zeros; alpha does the work.
-        let mask_stride = size.div_ceil(16) as usize * 2;
-        let mask_bits = vec![0u8; mask_stride * size as usize];
-        let mask = CreateBitmap(side, side, 1, 1, Some(mask_bits.as_ptr() as *const c_void));
-
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: true.into(),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
-        });
-        let _ = DeleteObject(color.into());
-        let _ = DeleteObject(mask.into());
-        icon
     }
+    ico.resize((HEADER + image_len) as usize, 0);
+    ico
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ico_has_one_bottom_up_bgra_image() {
+        // 2×2: red top-left, everything else transparent.
+        let mut rgba = vec![0u8; 16];
+        rgba[..4].copy_from_slice(&[0xFF, 0x00, 0x00, 0xFF]);
+        let ico = encode_ico(&rgba, 2);
+
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!(ico[6], 2);
+        let image_len = u32::from_le_bytes(ico[14..18].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(ico[18..22].try_into().unwrap()) as usize;
+        assert_eq!(offset, 22);
+        assert_eq!(ico.len(), offset + image_len);
+        // 40-byte header, 16 bytes of pixels, two 4-byte mask rows.
+        assert_eq!(image_len, 40 + 16 + 8);
+        // The top row is stored last: the red pixel is the third, in BGRA.
+        let pixels = &ico[offset + 40..offset + 56];
+        assert_eq!(&pixels[8..12], &[0x00, 0x00, 0xFF, 0xFF]);
+        assert!(pixels[..8].iter().all(|&b| b == 0));
+    }
 
     #[test]
     fn every_ping_fits_inside_the_icon() {

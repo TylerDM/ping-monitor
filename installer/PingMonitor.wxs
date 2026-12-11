@@ -4,6 +4,9 @@
   sign-in, and launches the app when it finishes. Installing a newer MSI
   replaces the old version in place; Settings > Apps removes it.
 
+  The app needs the Windows App Runtime (2.6.4 or later), which this MSI does
+  not install: if it is missing, the app offers Microsoft's download page.
+
   Built by scripts/build-msi.ps1, which passes Version, ExePath and IconPath.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">

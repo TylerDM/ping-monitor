@@ -77,10 +77,12 @@ fn status_error(code: u32) -> PingError {
         11013 => "TTL expired in transit".to_string(),
         11050 => "General failure".to_string(),
         11000..=11999 => format!("ICMP error {code}"),
-        _ => windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(code))
-            .message()
-            .trim()
-            .to_string(),
+        _ => windows::core::Error::from_hresult(
+            windows::Win32::Foundation::WIN32_ERROR(code).to_hresult(),
+        )
+        .message()
+        .trim()
+        .to_string(),
     };
     PingError::Failed(message)
 }

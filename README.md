@@ -3,9 +3,11 @@
 A tiny Windows tray app whose icon is your current ping, in milliseconds, to a host you choose.
 
 - **Left-click** the icon to open the Stats tab: a chart of latency and packet loss over the last 12 hours (kept in memory only, so it starts empty each time the app starts), with a summary (now, average, min, max, loss). It updates live.
-- The **Settings** tab sets the host, ping interval, the icon's font family and weight, and whether it starts when you sign in. The number is always drawn as large as the icon allows, next to a small fixed-size `ms`.
+- The **Settings** tab sets the host, ping interval, the icon's font family and weight, and whether it starts when you sign in, and has the Updates card. The number is always drawn as large as the icon allows, next to a small fixed-size `ms`.
 - **Right-click** for a menu with Open, Settings, Check for updates and Quit.
 - **Hover** for a tooltip with the last result, plus the average and packet loss over the last 60 pings.
+
+The window is WinUI 3 (through [`windows-reactor`](https://crates.io/crates/windows-reactor)), with Windows 11's Mica backdrop, and follows the system's light or dark mode.
 
 The number is drawn in the taskbar's own font (Segoe UI Variable) and text colour up to 50 ms, then shifts towards red, fully red at 200 ms. `×` means the request timed out and `!` means an error (hover for details). Colours follow the light or dark taskbar theme.
 
@@ -15,7 +17,9 @@ Download **[PingMonitor.msi](https://github.com/TylerDM/ping-monitor/releases/la
 
 The MSI isn't code-signed, so the first time, SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
 
-- **Updates:** Ping Monitor checks GitHub for a new release a minute after it starts and then daily. When there is one, a notification offers it; click it (or **Install update** in the tray menu) and it downloads, installs and restarts itself. **Check for updates** in the menu checks right away. Installing a newer MSI by hand works too.
+Ping Monitor needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 2.6.4 or later (x64), which many Windows 11 PCs already have. If it's missing, Ping Monitor says so when it starts and offers to open the download page.
+
+- **Updates:** Ping Monitor checks GitHub for a new release a minute after it starts and then daily. When there is one, the tray tooltip says so and the tray menu gets **Install update**; choose it (or **Install update** on the Settings tab) and it downloads, installs and restarts itself. **Check for updates** in the menu checks right away. Installing a newer MSI by hand works too.
 - **Starting at sign-in:** on by default. Untick **Start Ping Monitor when I sign in** on the Settings tab to stop it (Task Manager → Startup apps controls the same switch). Updates keep your choice.
 - **Uninstalling:** Settings → Apps → Installed apps → Ping Monitor → Uninstall. Your settings in `%APPDATA%\PingMonitor` are kept.
 
@@ -32,11 +36,11 @@ Settings are stored per user in `%APPDATA%\PingMonitor\config.json`:
 }
 ```
 
-The interval can be anything from 250 ms to 1 hour. Changes made on the Settings tab take effect immediately.
+The interval can be anything from 250 ms to 1 hour. Changes made on the Settings tab take effect as soon as you choose **Save**.
 
 ## Building
 
-You need Rust (MSVC toolchain) and the Visual Studio Build Tools with the C++ workload.
+You need Rust (MSVC toolchain; `rust-toolchain.toml` pins the version) and the Visual Studio Build Tools with the C++ workload. Running it needs the Windows App Runtime (see above).
 
 ```bash
 cargo build --release

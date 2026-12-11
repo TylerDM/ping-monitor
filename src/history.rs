@@ -49,8 +49,9 @@ impl History {
         self.samples.clear();
     }
 
-    pub fn samples(&self) -> &VecDeque<Sample> {
-        &self.samples
+    /// The samples, oldest first, as one slice (for the chart, without copying).
+    pub fn as_slice(&mut self) -> &[Sample] {
+        self.samples.make_contiguous()
     }
 
     /// Stats over the most recent `last` samples (all of them for `None`).

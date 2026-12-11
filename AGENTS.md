@@ -6,19 +6,20 @@ separate CLAUDE.md to keep in sync.
 
 ## What this is
 
-A Windows tray app, written in Rust directly against Win32 (the `windows`
-crate), whose icon shows the current ping to a configurable host. There is no
-GUI framework: the tray icon is `Shell_NotifyIconW`, and the window it opens is
-plain Win32 controls plus a custom-drawn chart.
+A Windows tray app, written in Rust with WinUI 3 through `windows-reactor`,
+whose icon shows the current ping to a configurable host. Reactor owns the
+tray icon, its menu and the window; the Win32 APIs it doesn't cover (ICMP,
+WinHTTP, DirectWrite, the registry) go through the `windows` crate.
 
 | File              | What it holds                                                    |
 | ----------------- | ---------------------------------------------------------------- |
-| `src/main.rs`     | entry point, hidden message window, tray icon, menu, app state   |
+| `src/main.rs`     | entry point: single-instance check, startup, runs the app        |
+| `src/app.rs`      | the Reactor `Application`: app state, tray icon and menu, updates, the wake window |
 | `src/window.rs`   | the window the tray icon opens: Stats and Settings tabs          |
-| `src/chart.rs`    | the Stats tab's latency / packet-loss chart (GDI + GDI+)         |
+| `src/chart.rs`    | the Stats tab's latency / packet-loss chart (shapes on a `Canvas`) |
 | `src/history.rs`  | 12 hours of timestamped results, summaries, chart downsampling |
 | `src/ping.rs`     | ICMP echo (`IcmpSendEcho`) and the background ping thread        |
-| `src/icon.rs`     | renders the ping as text into an HICON; taskbar theme detection  |
+| `src/icon.rs`     | renders the ping as text into an `.ico`; taskbar theme detection |
 | `src/fonts.rs`    | finds installed fonts by family through DirectWrite              |
 | `src/config.rs`   | the per-user JSON config in `%APPDATA%\PingMonitor\config.json`  |
 | `src/update.rs`   | daily GitHub release check, MSI download and install             |
@@ -30,12 +31,31 @@ plain Win32 controls plus a custom-drawn chart.
 
 ## Rules
 
-- **App state lives on the UI thread** in a `thread_local` `RefCell`, reached
-  through `with_app`. Message boxes, menus and window creation pump messages
-  and re-enter the window procedures, so never hold the borrow across one of
-  them. `with_app` uses `try_borrow_mut` and skips work rather than panicking.
-- **The ping thread never touches UI state.** It sends results over a channel
-  and posts `WM_APP_PING` to wake the UI thread.
+- **`windows-reactor` is a preview.** Its API changes between 0.x releases.
+  `windows`, `windows-reactor` and `windows-window` release together: bump
+  them together, by hand (Dependabot ignores their minor versions). The
+  library's samples in the windows-rs repo (`crates/samples/reactor`, the
+  gallery especially) are the best API reference.
+- **The app runs on the Windows App Runtime** (framework-dependent, 2.6.4 or
+  later). If it is missing, the app shows Microsoft's download prompt.
+- **App state lives in `PingMonitor`** (`src/app.rs`), on the UI thread, and
+  changes only in `update`. The window gets a snapshot as its input and sends
+  changes back as app messages.
+- **No modal loops after startup.** A message box inside `update` pumps
+  messages and re-enters Reactor while its state is borrowed. Show results in
+  the window instead (the Updates card, an `InfoBar`). Message boxes are fine
+  in `main` before the app runs.
+- **Background threads never touch UI state.** The ping and update threads
+  send results over a channel and post `WM_APP_PING` / `WM_APP_UPDATE` to the
+  hidden wake window, which turns them into app messages.
+- **The tray image is a file.** Reactor loads tray icons from `.ico` paths and
+  reloads only when the path changes, so `TrayImage` alternates between two
+  files in `%TEMP%\PingMonitor`. Tooltips must stay under 128 UTF-16 units:
+  Reactor panics otherwise.
+- **Follow the Fluent design guidance.** Mica backdrop; the type ramp (Title
+  28 semibold, Body Strong 14 semibold, Body 14, Caption 12); cards with
+  `CardBackground`/`CardStroke`, 4px corners and 16px padding; spacing on the
+  4px grid; sentence case; one accent button per area.
 - **Windows is the only target.** On Linux, check with
   `cargo clippy --target x86_64-pc-windows-msvc`. It never links, so no Windows
   SDK is needed.
@@ -52,5 +72,6 @@ plain Win32 controls plus a custom-drawn chart.
 ```bash
 cargo fmt
 cargo clippy --all-targets -- -D warnings
+cargo test
 cargo build
 ```

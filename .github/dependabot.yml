@@ -22,6 +22,11 @@ updates:
       # intent, and fix the call sites in the same commit.
       - dependency-name: windows
         update-types: [version-update:semver-minor]
+      # windows-reactor is a preview released with windows; bump them together.
+      - dependency-name: windows-reactor
+        update-types: [version-update:semver-minor]
+      - dependency-name: windows-window
+        update-types: [version-update:semver-minor]
 
   # The easiest supply-chain gap to forget: an action pinned to a tag that
   # quietly stops being maintained.

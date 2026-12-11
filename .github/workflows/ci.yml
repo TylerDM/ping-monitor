@@ -16,8 +16,8 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Windows, because Windows is the only thing this runs on: it is a tray app
-  # built on Win32. CI builds the thing that ships.
+  # Windows, because Windows is the only thing this runs on: it is a WinUI 3
+  # tray app. CI builds the thing that ships.
   #
   # LINUX IS A WORKSTATION, NOT A TARGET. Developing there stays supported, and
   # what supports it is checked into the repo rather than run per-build:

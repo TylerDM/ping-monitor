@@ -1,149 +1,556 @@
 //! The window opened from the tray icon: a Stats tab (the default) with a
-//! latency and packet-loss chart, and a Settings tab.
+//! latency and packet-loss chart, and a Settings tab with the update card.
+//!
+//! WinUI 3 through `windows-reactor`, laid out like a Windows 11 Settings
+//! page: Mica backdrop, the type ramp (Title 28, Body Strong 14, Body 14,
+//! Caption 12), cards on the 4px grid, one accent button per area.
 
+use crate::app::Message as AppMessage;
 use crate::chart;
 use crate::config::{self, Config};
 use crate::fonts;
 use crate::history::History;
-use crate::startup;
-use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontIndirectW, DeleteObject, GetMonitorInfoW, GetSysColor,
-    GetSysColorBrush, HBRUSH, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    SetBkColor,
-};
-use windows::Win32::UI::Controls::{
-    BST_CHECKED, EM_SETSEL, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NMHDR,
-    TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL,
-    TCN_SELCHANGE, WC_TABCONTROLW,
-};
-use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+use crate::update::{self, Release};
+use std::cell::RefCell;
+use std::rc::Rc;
+use windows_reactor::*;
 
-const CLASS_NAME: PCWSTR = w!("PingMonitorWindow");
-const ID_OK: i32 = 1; // IDOK: Enter in IsDialogMessage
-const ID_CANCEL: i32 = 2; // IDCANCEL: Esc in IsDialogMessage
-const ID_HOST: i32 = 100;
-const ID_INTERVAL: i32 = 101;
-const ID_FONT_FAMILY: i32 = 102;
-const ID_FONT_WEIGHT: i32 = 103;
-const ID_TABS: i32 = 105;
-const ID_START_AT_SIGN_IN: i32 = 106;
-// Static control styles; windows-rs doesn't export these.
-const SS_NOPREFIX: u32 = 0x0080;
-const SS_ENDELLIPSIS: u32 = 0x4000;
+const ICON_ICO: &[u8] = include_bytes!("../assets/app.ico");
+
+/// Initial client size, in DIPs.
+const WIDTH: f64 = 840.0;
+const HEIGHT: f64 = 640.0;
+const PAGE_PADDING: f64 = 24.0;
+const CARD_PADDING: f64 = 16.0;
+/// Roughly everything on the Stats tab above and below the chart: title bar
+/// 48, tabs 40, page padding 40, stat tiles 82, chart card chrome 66, gap 16.
+/// The chart is drawn at the window height minus this, and a Viewbox absorbs
+/// the difference.
+const STATS_CHROME: f64 = 292.0;
+const MIN_CHART_HEIGHT: f64 = 120.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
-    Stats = 0,
-    Settings = 1,
+    Stats,
+    Settings,
 }
 
-thread_local! {
-    static WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
-    static FONT: Cell<Option<HFONT>> = const { Cell::new(None) };
-    static TABS: Cell<Option<HWND>> = const { Cell::new(None) };
-    static SUMMARY: Cell<Option<HWND>> = const { Cell::new(None) };
-    static CHART: Cell<Option<HWND>> = const { Cell::new(None) };
-    /// Controls on each tab, indexed by `Tab`.
-    static PAGES: RefCell<[Vec<HWND>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
+/// What the Updates card shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release),
+    Downloading(Release),
+    Failed(String),
 }
 
-/// The open window, if any (the message loop routes keys through it).
-pub fn hwnd() -> Option<HWND> {
-    WINDOW.get()
+/// The application state the window shows. The window is re-rendered when
+/// `revision` changes; the rest isn't compared.
+#[derive(Clone)]
+pub struct WindowInput {
+    pub revision: u64,
+    pub history: Rc<RefCell<History>>,
+    pub config: Config,
+    /// The tab to show, and a count that changes with each request.
+    pub tab_request: (Tab, u64),
+    pub update: UpdateStatus,
+    pub settings_error: Option<String>,
+    /// Read from Windows, not the config file: Task Manager can change it too.
+    pub start_at_sign_in: bool,
+    pub app: Callback<AppMessage>,
 }
 
-/// The app icon (resource 1, see app.rc) at the size `metric` names, so Windows
-/// picks the matching image instead of scaling one. Default icon if missing.
-fn app_icon(instance: HINSTANCE, metric: SYSTEM_METRICS_INDEX) -> HICON {
-    unsafe {
-        let size = GetSystemMetrics(metric);
-        LoadImageW(
-            Some(instance),
-            PCWSTR(1 as *const u16),
-            IMAGE_ICON,
-            size,
-            size,
-            LR_DEFAULTCOLOR,
-        )
-        .map(|handle| HICON(handle.0))
-        .unwrap_or_default()
+impl PartialEq for WindowInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision && self.app == other.app
     }
 }
 
-pub fn register(instance: HINSTANCE) -> windows::core::Result<()> {
-    unsafe {
-        let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TAB_CLASSES,
-        });
-    }
-    chart::register(instance)?;
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
-        lpfnWndProc: Some(wndproc),
-        hInstance: instance,
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
-        hIcon: app_icon(instance, SM_CXICON),
-        hIconSm: app_icon(instance, SM_CXSMICON),
-        hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as usize as *mut c_void),
-        lpszClassName: CLASS_NAME,
-        ..Default::default()
-    };
-    if unsafe { RegisterClassExW(&class) } == 0 {
-        return Err(windows::core::Error::from_thread());
-    }
-    Ok(())
+/// The Settings tab's fields, as edited.
+#[derive(Clone, Debug, PartialEq)]
+struct Form {
+    host: String,
+    interval_ms: Option<f64>,
+    family: Option<usize>,
+    weight: Option<usize>,
+    start_at_sign_in: bool,
 }
 
-fn selected_tab() -> Tab {
-    let index = TABS.get().map_or(
-        0,
-        |tabs| unsafe { SendMessageW(tabs, TCM_GETCURSEL, None, None) }.0,
-    );
-    if index == Tab::Settings as isize {
-        Tab::Settings
-    } else {
-        Tab::Stats
-    }
-}
-
-fn select_tab(tab: Tab) {
-    unsafe {
-        if let Some(tabs) = TABS.get() {
-            SendMessageW(tabs, TCM_SETCURSEL, Some(WPARAM(tab as usize)), None);
+impl Form {
+    fn new(config: &Config, families: &[String], start_at_sign_in: bool) -> Self {
+        Self {
+            host: config.host.clone(),
+            interval_ms: Some(config.interval_ms.into()),
+            family: families
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(&config.font_family)),
+            weight: fonts::WEIGHTS
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (weight, _))| weight.abs_diff(config.font_weight))
+                .map(|(i, _)| i),
+            start_at_sign_in,
         }
-        PAGES.with_borrow(|pages| {
-            for (i, page) in pages.iter().enumerate() {
-                let cmd = if i == tab as usize { SW_SHOW } else { SW_HIDE };
-                for &ctl in page {
-                    let _ = ShowWindow(ctl, cmd);
-                }
+    }
+}
+
+pub struct MainWindow {
+    tab: Tab,
+    seen_request: u64,
+    families: Vec<String>,
+    /// The settings as saved, and as being edited.
+    saved: Form,
+    form: Form,
+    form_error: Option<String>,
+    size: WindowSize,
+    icon_path: Option<String>,
+}
+
+#[derive(Clone)]
+pub enum Message {
+    SelectTab(Option<Rc<str>>),
+    Resized(WindowSize),
+    Host(Rc<str>),
+    Interval(Option<f64>),
+    Family(Option<usize>),
+    Weight(Option<usize>),
+    StartAtSignIn(bool),
+    Save,
+    Revert,
+    CheckForUpdates,
+    InstallUpdate,
+}
+
+/// The window icon must be a file, so the embedded .ico is written to the
+/// temp folder.
+fn write_window_icon() -> Option<String> {
+    let dir = std::env::temp_dir().join("PingMonitor");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("app.ico");
+    std::fs::write(&path, ICON_ICO).ok()?;
+    path.to_str().map(str::to_string)
+}
+
+impl MainWindow {
+    fn save(&mut self, input: &WindowInput) {
+        self.form_error = None;
+        let host = self.form.host.trim().to_string();
+        if host.is_empty() {
+            self.form_error = Some("Enter a host name or IP address.".into());
+            return;
+        }
+        let range = f64::from(config::MIN_INTERVAL_MS)..=f64::from(config::MAX_INTERVAL_MS);
+        let interval_ms = match self.form.interval_ms {
+            Some(ms) if ms.fract() == 0.0 && range.contains(&ms) => ms as u32,
+            _ => {
+                self.form_error = Some(format!(
+                    "The ping interval must be a whole number of milliseconds between {} and {}.",
+                    config::MIN_INTERVAL_MS,
+                    config::MAX_INTERVAL_MS
+                ));
+                return;
             }
-        });
-        let Some(window) = WINDOW.get() else {
+        };
+        let Some(font_family) = self.form.family.and_then(|i| self.families.get(i)) else {
+            self.form_error = Some("Choose a font for the icon.".into());
             return;
         };
-        match tab {
-            Tab::Stats => {
-                if let Some(tabs) = TABS.get() {
-                    let _ = SetFocus(Some(tabs));
-                }
-            }
-            Tab::Settings => {
-                if let Ok(host) = GetDlgItem(Some(window), ID_HOST) {
-                    let _ = SetFocus(Some(host));
-                    SendMessageW(host, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-                }
-            }
+        let font_weight = self
+            .form
+            .weight
+            .and_then(|i| fonts::WEIGHTS.get(i))
+            .map_or(400, |(weight, _)| *weight);
+
+        input.app.call(AppMessage::ApplySettings {
+            config: Config {
+                host,
+                interval_ms,
+                font_family: font_family.clone(),
+                font_weight,
+            },
+            start_at_sign_in: self.form.start_at_sign_in,
+        });
+    }
+}
+
+impl Component for MainWindow {
+    type Input = WindowInput;
+    type Message = Message;
+
+    fn create(input: &WindowInput, _context: &ComponentContext<Self>) -> Self {
+        let families = fonts::families();
+        let saved = Form::new(&input.config, &families, input.start_at_sign_in);
+        Self {
+            tab: input.tab_request.0,
+            seen_request: input.tab_request.1,
+            form: saved.clone(),
+            saved,
+            families,
+            form_error: None,
+            size: WindowSize {
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            icon_path: write_window_icon(),
         }
+    }
+
+    fn input_changed(&mut self, input: &WindowInput, _context: &ComponentContext<Self>) {
+        if input.tab_request.1 != self.seen_request {
+            self.seen_request = input.tab_request.1;
+            self.tab = input.tab_request.0;
+        }
+        // Follow saved changes. Unsaved edits are kept unless a save just
+        // went through.
+        let saved = Form::new(&input.config, &self.families, input.start_at_sign_in);
+        if saved != self.saved {
+            if self.form == self.saved || input.settings_error.is_none() {
+                self.form = saved.clone();
+            }
+            self.saved = saved;
+        }
+    }
+
+    fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
+        match message {
+            Message::SelectTab(text) => match text.as_deref() {
+                Some("Stats") => self.tab = Tab::Stats,
+                Some("Settings") => self.tab = Tab::Settings,
+                _ => {}
+            },
+            Message::Resized(size) => self.size = size,
+            Message::Host(host) => self.form.host = host.to_string(),
+            Message::Interval(ms) => self.form.interval_ms = ms,
+            Message::Family(index) => self.form.family = index,
+            Message::Weight(index) => self.form.weight = index,
+            Message::StartAtSignIn(on) => self.form.start_at_sign_in = on,
+            Message::Save => self.save(context.input()),
+            Message::Revert => {
+                self.form = self.saved.clone();
+                self.form_error = None;
+            }
+            Message::CheckForUpdates => context.input().app.call(AppMessage::CheckForUpdates),
+            Message::InstallUpdate => context.input().app.call(AppMessage::InstallUpdate),
+        }
+    }
+
+    fn view(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
+        context.window_title("Ping Monitor");
+        let mut visuals = WindowVisuals::new()
+            .backdrop(SystemBackdrop::Mica)
+            .client_size(WIDTH, HEIGHT)
+            .constraints(WindowConstraints {
+                min_width: Some(640.0),
+                min_height: Some(520.0),
+                ..Default::default()
+            });
+        if let Some(path) = &self.icon_path {
+            visuals = visuals.icon(path.as_str());
+        }
+        context.window_visuals(visuals);
+        let resized = context.callback(Message::Resized);
+        context.on_window_size(resized);
+
+        let tabs = SelectorBar::new()
+            .margin(Thickness::new(PAGE_PADDING - 8.0, 0.0, PAGE_PADDING, 0.0))
+            .items((
+                SelectorBarItem::new()
+                    .text("Stats")
+                    .is_selected(self.tab == Tab::Stats),
+                SelectorBarItem::new()
+                    .text("Settings")
+                    .is_selected(self.tab == Tab::Settings),
+            ))
+            .on_selected_text_changed(context.callback(Message::SelectTab))
+            .grid_row(1);
+
+        let padded = |page: View| {
+            Border::new()
+                .padding(Thickness::new(
+                    PAGE_PADDING,
+                    16.0,
+                    PAGE_PADDING,
+                    PAGE_PADDING,
+                ))
+                .content(page)
+        };
+        // Stats fits the window; Settings scrolls only if the window is too
+        // short for the form.
+        let page: View = match self.tab {
+            Tab::Stats => padded(self.stats_page(input)).grid_row(2).into(),
+            Tab::Settings => ScrollViewer::new()
+                .grid_row(2)
+                .content(padded(self.settings_page(input, context)))
+                .into(),
+        };
+
+        Grid::new()
+            .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
+            .children((
+                TitleBar::new().title("Ping Monitor").grid_row(0),
+                tabs,
+                page,
+            ))
+            .into()
+    }
+}
+
+impl MainWindow {
+    fn stats_page(&self, input: &WindowInput) -> View {
+        let mut history = input.history.borrow_mut();
+        let samples = history.as_slice();
+
+        let summary = crate::history::summarize(samples.iter());
+
+        let ms = |value: Option<u32>| value.map_or("–".to_string(), |v| format!("{v} ms"));
+        let now = match samples.last() {
+            Some(last) => last
+                .rtt_ms
+                .map_or("Lost".to_string(), |v| format!("{v} ms")),
+            None => "–".to_string(),
+        };
+        let tiles: Vec<View> = [
+            ("Now", now),
+            ("Average", ms(summary.and_then(|s| s.avg_ms))),
+            ("Minimum", ms(summary.and_then(|s| s.min_ms))),
+            ("Maximum", ms(summary.and_then(|s| s.max_ms))),
+            (
+                "Packet loss",
+                summary.map_or("–".to_string(), |s| format_pct(s.loss_pct)),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(column, (label, value))| {
+            StackPanel::new()
+                .spacing(2.0)
+                .grid_column(column as i32)
+                .children((
+                    caption(label),
+                    TextBlock::new()
+                        .text(value)
+                        .font_size(20.0)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                ))
+                .into()
+        })
+        .collect();
+
+        let chart_width = self.size.width - 2.0 * PAGE_PADDING - 2.0 * (CARD_PADDING + 1.0);
+        let chart_height = (self.size.height - STATS_CHROME).max(MIN_CHART_HEIGHT);
+
+        // The chart card takes whatever height is left, so the page never
+        // scrolls. The chart is drawn at an estimate of that size and a
+        // Viewbox stretches it the last few pixels to fill the card exactly.
+        Grid::new()
+            .rows([GridLength::Auto, GridLength::STAR])
+            .row_spacing(16.0)
+            .children((
+                Border::new().grid_row(0).content(card(
+                    Grid::new()
+                        .columns([GridLength::STAR; 5])
+                        .column_spacing(12.0)
+                        .children(tiles),
+                )),
+                Border::new().grid_row(1).content(card(
+                    Grid::new()
+                        .rows([GridLength::Auto, GridLength::STAR])
+                        .row_spacing(12.0)
+                        .children((
+                            chart::legend(),
+                            Viewbox::new()
+                                .stretch(Stretch::Fill)
+                                .grid_row(1)
+                                .content(chart::view(samples, chart_width, chart_height)),
+                        )),
+                )),
+            ))
+            .into()
+    }
+
+    fn settings_page(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
+        let dirty = self.form != self.saved;
+        let weights: Vec<&str> = fonts::WEIGHTS.iter().map(|(_, name)| *name).collect();
+
+        let mut sections: Vec<View> = Vec::new();
+        if let Some(error) = &input.settings_error {
+            sections.push(
+                InfoBar::new()
+                    .title("Settings not saved")
+                    .message(error.as_str())
+                    .severity(InfoBarSeverity::Error)
+                    .is_open(true)
+                    .into(),
+            );
+        }
+
+        sections.push(section(
+            "Ping",
+            card(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Pixel(200.0)])
+                    .column_spacing(12.0)
+                    .children((
+                        TextBox::new()
+                            .header("Host name or IP address")
+                            .placeholder_text("For example, 1.1.1.1")
+                            .text(self.form.host.as_str())
+                            .on_text_changed(context.callback(Message::Host)),
+                        NumberBox::new()
+                            .header("Interval (milliseconds)")
+                            .minimum(config::MIN_INTERVAL_MS.into())
+                            .maximum(config::MAX_INTERVAL_MS.into())
+                            .small_change(250.0)
+                            .value(self.form.interval_ms)
+                            .on_value_changed(context.callback(Message::Interval))
+                            .grid_column(1),
+                    )),
+            ),
+        ));
+
+        sections.push(section(
+            "Tray icon",
+            card(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Pixel(200.0)])
+                    .column_spacing(12.0)
+                    .children((
+                        ComboBox::new()
+                            .header("Font")
+                            .items_source(self.families.iter().map(String::as_str))
+                            .selected_index(self.form.family)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .on_selection_changed(context.callback(Message::Family)),
+                        ComboBox::new()
+                            .header("Weight")
+                            .items_source(weights)
+                            .selected_index(self.form.weight)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .on_selection_changed(context.callback(Message::Weight))
+                            .grid_column(1),
+                    )),
+            ),
+        ));
+
+        sections.push(section(
+            "Startup",
+            card(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Auto])
+                    .column_spacing(16.0)
+                    .children((
+                        StackPanel::new()
+                            .spacing(2.0)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .children((
+                                body("Start Ping Monitor when I sign in"),
+                                caption(
+                                    "Task Manager's Startup apps page controls the same switch.",
+                                ),
+                            )),
+                        ToggleSwitch::new()
+                            .is_on(self.form.start_at_sign_in)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .on_toggled(context.callback(Message::StartAtSignIn))
+                            .grid_column(1),
+                    )),
+            ),
+        ));
+
+        let mut actions: Vec<View> = vec![
+            Button::new()
+                .style(ButtonStyle::Accent)
+                .min_width(96.0)
+                .is_enabled(dirty)
+                .on_click(context.message(Message::Save))
+                .content("Save")
+                .into(),
+            Button::new()
+                .min_width(96.0)
+                .is_enabled(dirty)
+                .on_click(context.message(Message::Revert))
+                .content("Cancel")
+                .into(),
+        ];
+        if let Some(error) = &self.form_error {
+            actions.push(
+                TextBlock::new()
+                    .text(error.as_str())
+                    .foreground(ThemeBrush::SystemCritical)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .into(),
+            );
+        }
+        sections.push(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(8.0)
+                .children(actions)
+                .into(),
+        );
+
+        sections.push(section("Updates", self.update_card(input, context)));
+
+        StackPanel::new()
+            .spacing(24.0)
+            .max_width(1000.0)
+            .children(sections)
+            .into()
+    }
+
+    fn update_card(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
+        let check = |enabled: bool| -> View {
+            Button::new()
+                .is_enabled(enabled)
+                .on_click(context.message(Message::CheckForUpdates))
+                .content("Check for updates")
+                .into()
+        };
+        let (status, command): (String, View) = match &input.update {
+            UpdateStatus::Idle => (
+                "Ping Monitor checks for a new version every day.".into(),
+                check(true),
+            ),
+            UpdateStatus::Checking => ("Checking for updates…".into(), check(false)),
+            UpdateStatus::UpToDate => ("You have the latest version.".into(), check(true)),
+            UpdateStatus::Available(release) => (
+                format!(
+                    "Version {} is available. Installing it restarts Ping Monitor.",
+                    release.version
+                ),
+                Button::new()
+                    .style(ButtonStyle::Accent)
+                    .on_click(context.message(Message::InstallUpdate))
+                    .content("Install update")
+                    .into(),
+            ),
+            UpdateStatus::Downloading(release) => (
+                format!("Downloading version {}…", release.version),
+                ProgressRing::new().width(24.0).height(24.0).into(),
+            ),
+            UpdateStatus::Failed(error) => (format!("Couldn't update: {error}"), check(true)),
+        };
+        card(
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::Auto])
+                .column_spacing(16.0)
+                .children((
+                    StackPanel::new()
+                        .spacing(2.0)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .children((
+                            body(&format!("Ping Monitor {}", update::CURRENT_VERSION)),
+                            caption(&status),
+                        )),
+                    Border::new()
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .grid_column(1)
+                        .content(command),
+                )),
+        )
     }
 }
 
@@ -155,516 +562,44 @@ fn format_pct(pct: f32) -> String {
     }
 }
 
-fn summary_text(history: &History, host: &str) -> String {
-    let samples = history.samples();
-    let (Some(first), Some(last), Some(summary)) =
-        (samples.front(), samples.back(), history.summary(None))
-    else {
-        return format!("Waiting for the first ping to {host}…");
-    };
-    let ms = |v: Option<u32>| v.map_or("–".to_string(), |v| format!("{v} ms"));
-    let now = last
-        .rtt_ms
-        .map_or("lost".to_string(), |v| format!("{v} ms"));
-    let minutes = first.at.elapsed().as_secs() / 60;
-    let span = match (minutes / 60, minutes % 60) {
-        (0, 0) => "under a minute".to_string(),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
-    };
-    format!(
-        "{host}  ·  now {now}  ·  avg {}  ·  min {}  ·  max {}  ·  {} loss  ·  {} pings in {span}",
-        ms(summary.avg_ms),
-        ms(summary.min_ms),
-        ms(summary.max_ms),
-        format_pct(summary.loss_pct),
-        summary.count,
-    )
+/// A Body Strong heading over a card.
+fn section(heading: &str, content: View) -> View {
+    StackPanel::new()
+        .spacing(8.0)
+        .children((
+            TextBlock::new()
+                .text(heading)
+                .font_size(14.0)
+                .font_weight(FontWeight::SEMI_BOLD),
+            content,
+        ))
+        .into()
 }
 
-/// Refreshes the Stats tab, if the window is open.
-pub fn update_stats(history: &History, host: &str) {
-    if WINDOW.get().is_none() {
-        return;
-    }
-    if let Some(summary) = SUMMARY.get() {
-        unsafe {
-            let _ = SetWindowTextW(summary, &HSTRING::from(summary_text(history, host)));
-        }
-    }
-    chart::set_data(CHART.get(), history.samples().iter().copied().collect());
+/// A Settings-style card: the layer fill and stroke, 4px corners and 16px
+/// padding.
+fn card(content: impl Into<View>) -> View {
+    Border::new()
+        .background(ThemeBrush::CardBackground)
+        .border_brush(ThemeBrush::CardStroke)
+        .border_thickness(1.0)
+        .corner_radius(4.0)
+        .padding(CARD_PADDING)
+        .content(content)
+        .into()
 }
 
-/// Opens the window on `tab`, or brings it to the front (switching to `tab`)
-/// if it's already open.
-pub fn show(
-    instance: HINSTANCE,
-    current: &Config,
-    history: &History,
-    tab: Tab,
-) -> windows::core::Result<()> {
-    unsafe {
-        if let Some(existing) = WINDOW.get() {
-            let _ = ShowWindow(existing, SW_RESTORE);
-            let _ = SetForegroundWindow(existing);
-            select_tab(tab);
-            return Ok(());
-        }
-
-        // Centre on the monitor the cursor is on (i.e. the one with the clicked tray).
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        let (mut dpi, mut dpi_y) = (96, 96);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        let s = |v: i32| v * dpi as i32 / 96;
-
-        // Layout in 96-DPI units. Pages start below the tab strip.
-        let (margin, width, height) = (12, 600, 420);
-        let (edit_h, label_h, button_w, button_h) = (23, 16, 80, 26);
-        let inner = width - 2 * margin;
-        let (tabs_y, tabs_h) = (8, 30);
-        let page_y = tabs_y + tabs_h + 14;
-
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let ex_style = WINDOW_EX_STYLE(0);
-        let mut frame = RECT {
-            left: 0,
-            top: 0,
-            right: s(width),
-            bottom: s(height),
-        };
-        let _ = AdjustWindowRectExForDpi(&mut frame, style, false, ex_style, dpi);
-        let (frame_w, frame_h) = (frame.right - frame.left, frame.bottom - frame.top);
-        let work = info.rcWork;
-        let x = work.left + (work.right - work.left - frame_w) / 2;
-        let y = work.top + (work.bottom - work.top - frame_h) / 2;
-
-        let hwnd = CreateWindowExW(
-            ex_style,
-            CLASS_NAME,
-            w!("Ping Monitor"),
-            style,
-            x,
-            y,
-            frame_w,
-            frame_h,
-            None,
-            None,
-            Some(instance),
-            None,
-        )?;
-        WINDOW.set(Some(hwnd));
-
-        let mut metrics = NONCLIENTMETRICSW {
-            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        let font = SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            metrics.cbSize,
-            Some(&mut metrics as *mut _ as *mut c_void),
-            0,
-            dpi,
-        )
-        .ok()
-        .map(|_| CreateFontIndirectW(&metrics.lfMessageFont));
-        FONT.set(font);
-
-        let child = |class: PCWSTR,
-                     text: &HSTRING,
-                     style: WINDOW_STYLE,
-                     ex: WINDOW_EX_STYLE,
-                     (x, y, w, h): (i32, i32, i32, i32),
-                     id: i32|
-         -> windows::core::Result<HWND> {
-            let ctl = CreateWindowExW(
-                ex,
-                class,
-                text,
-                WS_CHILD | style,
-                s(x),
-                s(y),
-                s(w),
-                s(h),
-                Some(hwnd),
-                Some(HMENU(id as isize as *mut c_void)),
-                Some(instance),
-                None,
-            )?;
-            if let Some(font) = font {
-                SendMessageW(
-                    ctl,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
-            Ok(ctl)
-        };
-
-        // Tab strip: header only. Page controls are siblings shown and hidden
-        // as the selection changes.
-        let tabs = child(
-            WC_TABCONTROLW,
-            &"".into(),
-            WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
-            WINDOW_EX_STYLE(0),
-            (margin, tabs_y, inner, tabs_h),
-            ID_TABS,
-        )?;
-        TABS.set(Some(tabs));
-        for (i, label) in ["Stats", "Settings"].into_iter().enumerate() {
-            let mut text: Vec<u16> = label.encode_utf16().chain([0]).collect();
-            let item = TCITEMW {
-                mask: TCIF_TEXT,
-                pszText: PWSTR(text.as_mut_ptr()),
-                ..Default::default()
-            };
-            SendMessageW(
-                tabs,
-                TCM_INSERTITEMW,
-                Some(WPARAM(i)),
-                Some(LPARAM(&item as *const _ as isize)),
-            );
-        }
-        // Trim the control to its tab headers plus the line under them, so no
-        // empty tab body shows.
-        let mut header = RECT::default();
-        SendMessageW(
-            tabs,
-            TCM_GETITEMRECT,
-            Some(WPARAM(0)),
-            Some(LPARAM(&mut header as *mut _ as isize)),
-        );
-        let _ = SetWindowPos(
-            tabs,
-            None,
-            0,
-            0,
-            s(inner),
-            header.bottom + s(2),
-            SWP_NOMOVE | SWP_NOZORDER,
-        );
-
-        let mut stats = Vec::new();
-        let mut settings = Vec::new();
-
-        // --- Stats ---
-        let summary = child(
-            w!("STATIC"),
-            &summary_text(history, &current.host).into(),
-            WINDOW_STYLE(SS_NOPREFIX | SS_ENDELLIPSIS),
-            WINDOW_EX_STYLE(0),
-            (margin, page_y, inner, label_h + 4),
-            -1,
-        )?;
-        SUMMARY.set(Some(summary));
-        stats.push(summary);
-        let chart_y = page_y + label_h + 16;
-        let chart = child(
-            chart::CLASS_NAME,
-            &"".into(),
-            WINDOW_STYLE(0),
-            WINDOW_EX_STYLE(0),
-            (margin, chart_y, inner, height - margin - chart_y),
-            -1,
-        )?;
-        CHART.set(Some(chart));
-        stats.push(chart);
-        chart::set_data(Some(chart), history.samples().iter().copied().collect());
-
-        // --- Settings ---
-        let label = |text: &str, rect| {
-            child(
-                w!("STATIC"),
-                &text.into(),
-                WINDOW_STYLE(0),
-                WINDOW_EX_STYLE(0),
-                rect,
-                -1,
-            )
-        };
-        let edit = WINDOW_STYLE((ES_AUTOHSCROLL as u32) | WS_TABSTOP.0);
-        let list = WINDOW_STYLE(CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | WS_TABSTOP.0);
-        let weight_w = 150;
-        let field_w = 320;
-
-        let mut y = page_y;
-        settings.push(label(
-            "Host name or IP address:",
-            (margin, y, field_w, label_h),
-        )?);
-        settings.push(child(
-            w!("EDIT"),
-            &current.host.as_str().into(),
-            edit,
-            WS_EX_CLIENTEDGE,
-            (margin, y + label_h + 2, field_w, edit_h),
-            ID_HOST,
-        )?);
-        y += 54;
-        settings.push(label(
-            "Ping interval (milliseconds):",
-            (margin, y, field_w, label_h),
-        )?);
-        settings.push(child(
-            w!("EDIT"),
-            &current.interval_ms.to_string().into(),
-            WINDOW_STYLE(edit.0 | ES_NUMBER as u32),
-            WS_EX_CLIENTEDGE,
-            (margin, y + label_h + 2, 120, edit_h),
-            ID_INTERVAL,
-        )?);
-
-        // Font: family on its own row, then weight and size side by side. A
-        // combo box's height includes its drop-down list.
-        y += 54;
-        settings.push(label("Icon font:", (margin, y, field_w, label_h))?);
-        let family = child(
-            w!("COMBOBOX"),
-            &"".into(),
-            list,
-            WINDOW_EX_STYLE(0),
-            (margin, y + label_h + 2, field_w, 300),
-            ID_FONT_FAMILY,
-        )?;
-        settings.push(family);
-        y += 56;
-        settings.push(label("Weight:", (margin, y, weight_w, label_h))?);
-        let weight = child(
-            w!("COMBOBOX"),
-            &"".into(),
-            list,
-            WINDOW_EX_STYLE(0),
-            (margin, y + label_h + 2, weight_w, 300),
-            ID_FONT_WEIGHT,
-        )?;
-        settings.push(weight);
-
-        // Read from Windows, not the config file: Task Manager can change it too.
-        y += 64;
-        let sign_in = child(
-            w!("BUTTON"),
-            &"Start Ping Monitor when I sign in".into(),
-            WINDOW_STYLE(BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0),
-            WINDOW_EX_STYLE(0),
-            (margin, y, field_w, 20),
-            ID_START_AT_SIGN_IN,
-        )?;
-        if startup::is_enabled() {
-            SendMessageW(
-                sign_in,
-                BM_SETCHECK,
-                Some(WPARAM(BST_CHECKED.0 as usize)),
-                None,
-            );
-        }
-        settings.push(sign_in);
-
-        let buttons_y = height - margin - button_h;
-        let cancel_x = width - margin - button_w;
-        settings.push(child(
-            w!("BUTTON"),
-            &"Save".into(),
-            WINDOW_STYLE(BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0),
-            WINDOW_EX_STYLE(0),
-            (cancel_x - 8 - button_w, buttons_y, button_w, button_h),
-            ID_OK,
-        )?);
-        settings.push(child(
-            w!("BUTTON"),
-            &"Cancel".into(),
-            WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_TABSTOP.0),
-            WINDOW_EX_STYLE(0),
-            (cancel_x, buttons_y, button_w, button_h),
-            ID_CANCEL,
-        )?);
-
-        for name in fonts::families() {
-            add_item(family, &name);
-        }
-        let current_family = HSTRING::from(current.font_family.as_str());
-        let found = SendMessageW(
-            family,
-            CB_FINDSTRINGEXACT,
-            Some(WPARAM(usize::MAX)),
-            Some(LPARAM(current_family.as_ptr() as isize)),
-        );
-        SendMessageW(family, CB_SETCURSEL, Some(WPARAM(found.0 as usize)), None);
-
-        for (_, name) in fonts::WEIGHTS {
-            add_item(weight, name);
-        }
-        let nearest = fonts::WEIGHTS
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, (w, _))| w.abs_diff(current.font_weight))
-            .map_or(0, |(i, _)| i);
-        SendMessageW(weight, CB_SETCURSEL, Some(WPARAM(nearest)), None);
-
-        PAGES.set([stats, settings]);
-        select_tab(tab);
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        let _ = SetForegroundWindow(hwnd);
-        select_tab(tab); // again, now the window can take focus
-        Ok(())
-    }
+fn body(text: &str) -> TextBlock {
+    TextBlock::new()
+        .text(text)
+        .font_size(14.0)
+        .text_wrapping(TextWrapping::Wrap)
 }
 
-fn add_item(combo: HWND, text: &str) {
-    let text = HSTRING::from(text);
-    unsafe {
-        SendMessageW(
-            combo,
-            CB_ADDSTRING,
-            Some(WPARAM(0)),
-            Some(LPARAM(text.as_ptr() as isize)),
-        );
-    }
-}
-
-fn control_text(hwnd: HWND, id: i32) -> String {
-    unsafe {
-        let Ok(ctl) = GetDlgItem(Some(hwnd), id) else {
-            return String::new();
-        };
-        let mut buf = vec![0u16; GetWindowTextLengthW(ctl) as usize + 1];
-        let len = GetWindowTextW(ctl, &mut buf);
-        String::from_utf16_lossy(&buf[..len as usize])
-    }
-}
-
-fn complain(hwnd: HWND, message: &str, focus_id: i32) {
-    unsafe {
-        MessageBoxW(
-            Some(hwnd),
-            &HSTRING::from(message),
-            w!("Ping Monitor"),
-            MB_OK | MB_ICONWARNING,
-        );
-        if let Ok(ctl) = GetDlgItem(Some(hwnd), focus_id) {
-            let _ = SetFocus(Some(ctl));
-            SendMessageW(ctl, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-        }
-    }
-}
-
-fn save(hwnd: HWND) {
-    let host = control_text(hwnd, ID_HOST).trim().to_string();
-    if host.is_empty() {
-        return complain(hwnd, "Enter a host name or IP address.", ID_HOST);
-    }
-    let interval_ms = match control_text(hwnd, ID_INTERVAL).trim().parse::<u32>() {
-        Ok(ms) if (config::MIN_INTERVAL_MS..=config::MAX_INTERVAL_MS).contains(&ms) => ms,
-        _ => {
-            let message = format!(
-                "The ping interval must be a whole number of milliseconds between {} and {}.",
-                config::MIN_INTERVAL_MS,
-                config::MAX_INTERVAL_MS
-            );
-            return complain(hwnd, &message, ID_INTERVAL);
-        }
-    };
-
-    let font_family = control_text(hwnd, ID_FONT_FAMILY);
-    if font_family.is_empty() {
-        return complain(hwnd, "Choose a font for the icon.", ID_FONT_FAMILY);
-    }
-    let weight_index = unsafe {
-        GetDlgItem(Some(hwnd), ID_FONT_WEIGHT)
-            .map(|combo| SendMessageW(combo, CB_GETCURSEL, None, None).0)
-            .unwrap_or(-1)
-    };
-    let font_weight = usize::try_from(weight_index)
-        .ok()
-        .and_then(|i| fonts::WEIGHTS.get(i))
-        .map_or(400, |(weight, _)| *weight);
-
-    let new = Config {
-        host,
-        interval_ms,
-        font_family,
-        font_weight,
-    };
-    let start_at_sign_in = unsafe {
-        GetDlgItem(Some(hwnd), ID_START_AT_SIGN_IN).is_ok_and(|check| {
-            SendMessageW(check, BM_GETCHECK, None, None).0 == BST_CHECKED.0 as isize
-        })
-    };
-
-    let result = crate::apply_config(new).and_then(|()| {
-        if start_at_sign_in != startup::is_enabled() {
-            startup::set_enabled(start_at_sign_in)?;
-        }
-        Ok(())
-    });
-    match result {
-        Ok(()) => unsafe {
-            let _ = DestroyWindow(hwnd);
-        },
-        Err(e) => unsafe {
-            MessageBoxW(
-                Some(hwnd),
-                &HSTRING::from(format!("Couldn't save settings:\n{e}")),
-                w!("Ping Monitor"),
-                MB_OK | MB_ICONERROR,
-            );
-        },
-    }
-}
-
-extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match msg {
-        WM_COMMAND => match (wparam.0 & 0xFFFF) as i32 {
-            // Enter only saves on the Settings tab.
-            ID_OK => {
-                if selected_tab() == Tab::Settings {
-                    save(hwnd);
-                }
-                return LRESULT(0);
-            }
-            ID_CANCEL => {
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-                return LRESULT(0);
-            }
-            _ => {}
-        },
-        WM_NOTIFY => {
-            let header = unsafe { &*(lparam.0 as *const NMHDR) };
-            if header.code == TCN_SELCHANGE {
-                select_tab(selected_tab());
-            }
-        }
-        // Labels sit on the white window background, not the dialog grey.
-        WM_CTLCOLORSTATIC => unsafe {
-            SetBkColor(
-                HDC(wparam.0 as *mut c_void),
-                COLORREF(GetSysColor(COLOR_WINDOW)),
-            );
-            return LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize);
-        },
-        WM_DESTROY => {
-            WINDOW.set(None);
-            TABS.set(None);
-            SUMMARY.set(None);
-            CHART.set(None);
-            PAGES.set([Vec::new(), Vec::new()]);
-            if let Some(font) = FONT.take() {
-                unsafe {
-                    let _ = DeleteObject(font.into());
-                }
-            }
-        }
-        _ => {}
-    }
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+pub fn caption(text: &str) -> TextBlock {
+    TextBlock::new()
+        .text(text)
+        .font_size(12.0)
+        .text_wrapping(TextWrapping::Wrap)
+        .opacity(0.75)
 }
