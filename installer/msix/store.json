@@ -1,0 +1,6 @@
+{
+  "$comment": "The package identity Partner Center assigns: Apps and games > Ping Monitor > Product identity. These are placeholders until the name is reserved; a package built with them installs locally but the Store rejects it.",
+  "identityName": "PingMonitor.Placeholder",
+  "publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "publisherDisplayName": "Ping Monitor"
+}

@@ -9,7 +9,7 @@ use crate::config::{self, Config};
 use crate::history::History;
 use crate::ping::{PingError, Report};
 use crate::window::{MainWindow, Tab, UpdateStatus, WindowInput};
-use crate::{fonts, icon, startup, update};
+use crate::{fonts, icon, package, startup, update};
 use ab_glyph::FontVec;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -283,10 +283,12 @@ impl PingMonitor {
     }
 
     fn check_for_updates(&mut self) {
-        if matches!(
-            self.update,
-            UpdateStatus::Checking | UpdateStatus::Downloading(_)
-        ) {
+        if package::is_packaged()
+            || matches!(
+                self.update,
+                UpdateStatus::Checking | UpdateStatus::Downloading(_)
+            )
+        {
             return;
         }
         self.update = UpdateStatus::Checking;
@@ -386,7 +388,11 @@ impl PingMonitor {
             MenuItem::separator("separator-1"),
             MenuItem::item("open", "Open"),
             MenuItem::item("settings", "Settings"),
-            MenuItem::item("check", "Check for updates"),
+        ]);
+        if !package::is_packaged() {
+            items.push(MenuItem::item("check", "Check for updates"));
+        }
+        items.extend([
             MenuItem::separator("separator-2"),
             MenuItem::item("quit", "Quit"),
         ]);

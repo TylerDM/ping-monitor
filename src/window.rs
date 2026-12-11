@@ -502,6 +502,13 @@ impl MainWindow {
     }
 
     fn update_card(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
+        let version = body(&format!("Ping Monitor {}", update::CURRENT_VERSION));
+        if crate::package::is_packaged() {
+            return card(StackPanel::new().spacing(2.0).children((
+                version,
+                caption("The Microsoft Store keeps Ping Monitor up to date."),
+            )));
+        }
         let check = |enabled: bool| -> View {
             Button::new()
                 .is_enabled(enabled)
@@ -541,10 +548,7 @@ impl MainWindow {
                     StackPanel::new()
                         .spacing(2.0)
                         .vertical_alignment(VerticalAlignment::Center)
-                        .children((
-                            body(&format!("Ping Monitor {}", update::CURRENT_VERSION)),
-                            caption(&status),
-                        )),
+                        .children((version, caption(&status))),
                     Border::new()
                         .vertical_alignment(VerticalAlignment::Center)
                         .grid_column(1)

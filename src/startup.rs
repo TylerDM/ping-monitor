@@ -1,19 +1,64 @@
 //! Starting at sign-in.
 //!
-//! The installer registers the app under the per-user `Run` key. Switching it
-//! off doesn't delete that entry: like Task Manager's Startup apps page, it
-//! marks it disabled under `StartupApproved\Run`. So the setting and Task
-//! Manager always agree, an upgrade (which rewrites the `Run` entry) doesn't
-//! switch startup back on, and uninstalling still removes the entry.
+//! The MSI registers the app under the per-user `Run` key. Switching it off
+//! doesn't delete that entry: like Task Manager's Startup apps page, it marks
+//! it disabled under `StartupApproved\Run`. So the setting and Task Manager
+//! always agree, an upgrade (which rewrites the `Run` entry) doesn't switch
+//! startup back on, and uninstalling still removes the entry.
+//!
+//! The Store package can't use `Run`: it declares a startup task in its
+//! manifest (installer/msix/AppxManifest.xml) instead, which Task Manager
+//! shows and controls the same way.
 
+use crate::package;
 use std::ffi::c_void;
+use windows::ApplicationModel::{StartupTask, StartupTaskState};
 use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegGetValueW,
     RegSetKeyValueW,
 };
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
+
+/// Must match the `TaskId` of the package's startup task.
+const TASK_ID: &str = "PingMonitorStartup";
+
+fn startup_task() -> windows::core::Result<StartupTask> {
+    StartupTask::GetAsync(&HSTRING::from(TASK_ID))?.join()
+}
+
+fn task_is_enabled() -> bool {
+    startup_task()
+        .and_then(|task| task.State())
+        .is_ok_and(|state| {
+            state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+        })
+}
+
+fn set_task_enabled(enabled: bool) -> Result<(), String> {
+    let message =
+        |e: windows::core::Error| format!("Couldn't change the startup setting: {}", e.message());
+    let task = startup_task().map_err(message)?;
+    if !enabled {
+        return task.Disable().map_err(message);
+    }
+    match task
+        .RequestEnableAsync()
+        .and_then(|op| op.join())
+        .map_err(message)?
+    {
+        StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
+        StartupTaskState::DisabledByUser => Err(
+            "Startup was turned off in Task Manager's Startup apps page; turn it back on there."
+                .into(),
+        ),
+        StartupTaskState::DisabledByPolicy => {
+            Err("Your organization doesn't allow Ping Monitor to start at sign-in.".into())
+        }
+        _ => Err("Windows didn't turn on starting at sign-in.".into()),
+    }
+}
 
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const APPROVED: PCWSTR =
@@ -58,10 +103,16 @@ fn approval_flag() -> Option<u8> {
 
 /// Whether Ping Monitor will start at the next sign-in.
 pub fn is_enabled() -> bool {
+    if package::is_packaged() {
+        return task_is_enabled();
+    }
     has_run_entry() && approval_flag().is_none_or(|flag| flag & 1 == 0)
 }
 
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    if package::is_packaged() {
+        return set_task_enabled(enabled);
+    }
     let fail = |what: &str, status: windows::Win32::Foundation::WIN32_ERROR| {
         format!(
             "{what}: {}",

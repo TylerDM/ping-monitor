@@ -60,6 +60,18 @@ pwsh -File install.ps1
 
 `install.ps1 -Uninstall` removes it.
 
+### Microsoft Store package
+
+`scripts/build-msix.ps1` builds `target\msix\PingMonitor.msix`, the package for the Microsoft Store, from the same exe. The manifest is `installer\msix\AppxManifest.xml`; the package identity Partner Center assigns goes in `installer\msix\store.json` (it holds placeholders until the name is reserved). The package is unsigned, because the Store signs it.
+
+The exe notices when it runs from a package and behaves as a Store app should:
+
+- the Store installs the Windows App Runtime and updates, so there's no update check, no **Check for updates** and no update prompt;
+- starting at sign-in is the package's startup task instead of the `Run` key;
+- Windows keeps its settings in the package's own folder, so they're separate from an MSI install's and removed when it's uninstalled.
+
+To try the packaged app, turn on Developer Mode (Settings → System → For developers), quit any other running copy, and run `scripts/build-msix.ps1 -Register`. `Get-AppxPackage *PingMonitor* | Remove-AppxPackage` removes it.
+
 ## Releasing
 
 ```bash

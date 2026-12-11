@@ -8,6 +8,7 @@ mod fonts;
 mod history;
 mod http;
 mod icon;
+mod package;
 mod ping;
 mod startup;
 mod update;
@@ -56,7 +57,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let wake = app::Wake::new()?;
     let (config_tx, reports) = ping::spawn_worker(config.clone(), wake.hwnd(), app::WM_APP_PING)?;
     let (update_tx, update_rx) = std::sync::mpsc::channel();
-    update::spawn_checker(update_tx.clone(), wake.hwnd(), app::WM_APP_UPDATE);
+    // The Store updates its own copies.
+    if !package::is_packaged() {
+        update::spawn_checker(update_tx.clone(), wake.hwnd(), app::WM_APP_UPDATE);
+    }
 
     let result =
         windows_reactor::App::run_application::<app::PingMonitor>(app::Startup::new(app::Parts {

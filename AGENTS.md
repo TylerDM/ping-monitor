@@ -24,8 +24,10 @@ WinHTTP, DirectWrite, the registry) go through the `windows` crate.
 | `src/config.rs`   | the per-user JSON config in `%APPDATA%\PingMonitor\config.json`  |
 | `src/update.rs`   | daily GitHub release check, MSI download and install             |
 | `src/http.rs`     | minimal HTTPS GET over WinHTTP                                   |
-| `src/startup.rs`  | the start-at-sign-in switch (`Run` + `StartupApproved\Run`)      |
+| `src/startup.rs`  | the start-at-sign-in switch (`Run` + `StartupApproved\Run`, or the package's startup task) |
+| `src/package.rs`  | whether this copy runs from the Store's MSIX package             |
 | `installer/`      | the per-user WiX MSI; `scripts/build-msi.ps1` builds it          |
+| `installer/msix/` | the Store package's manifest and identity; `scripts/build-msix.ps1` builds it |
 | `app.manifest`    | embedded by `build.rs`: common controls v6, per-monitor DPI      |
 | `assets/app.ico`  | app icon, compiled in via `app.rc`; `scripts/make-icon.ps1` draws it |
 
@@ -64,6 +66,12 @@ WinHTTP, DirectWrite, the registry) go through the `windows` crate.
 - **Releases come from tags.** `scripts/release.ps1 X.Y.Z` bumps `Cargo.toml`,
   tags and pushes; the release workflow refuses a tag that doesn't match. The
   asset must stay named `PingMonitor.msi`: the updater looks for that name.
+- **One exe, two installs.** The MSI and the Store's MSIX package ship the
+  same exe; `package::is_packaged()` tells them apart at run time. Packaged,
+  the Store owns updates (no update check, menu item or prompt) and starting
+  at sign-in is the manifest's startup task, whose `TaskId` must match
+  `TASK_ID` in `src/startup.rs`. Test packaged changes with
+  `scripts/build-msix.ps1 -Register` (Developer Mode).
 - **Line endings are LF everywhere** except `.bat`/`.cmd`. See
   `.gitattributes`.
 
