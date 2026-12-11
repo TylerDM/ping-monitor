@@ -2,6 +2,8 @@
 
 A tiny Windows tray app whose icon is your current ping, in milliseconds, to a host you choose.
 
+![The Stats tab: now, average, minimum, maximum and packet loss over a chart of latency and packet loss](docs/stats.png)
+
 - **Left-click** the icon to open the Stats tab: a chart of latency and packet loss over the last 12 hours (kept in memory only, so it starts empty each time the app starts), with a summary (now, average, min, max, loss). It updates live.
 - The **Settings** tab sets the host, ping interval, the icon's font family and weight, and whether it starts when you sign in, and has the Updates card. The number is always drawn as large as the icon allows, next to a small fixed-size `ms`.
 - **Right-click** for a menu with Open, Settings, Check for updates and Quit.
