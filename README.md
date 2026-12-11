@@ -1,6 +1,6 @@
-# Ping Monitor
+# Ping Tray Monitor
 
-A tiny Windows tray app whose icon is your current ping, in milliseconds, to a host you choose.
+A tiny Windows tray app whose icon is your current ping, in milliseconds, to a host you choose. (It was called Ping Monitor up to version 1.0.0.)
 
 ![The Stats tab: now, average, minimum, maximum and packet loss over a chart of latency and packet loss](docs/stats.png)
 
@@ -15,15 +15,15 @@ The number is drawn in the taskbar's own font (Segoe UI Variable) and text colou
 
 ## Installing
 
-Download **[PingMonitor.msi](https://github.com/TylerDM/ping-monitor/releases/latest/download/PingMonitor.msi)** from the latest release and run it. It installs for your account only (no admin prompt) into `%LOCALAPPDATA%\Programs\PingMonitor`, adds a Start Menu shortcut, starts Ping Monitor at sign-in, and launches it.
+Download **[PingMonitor.msi](https://github.com/TylerDM/ping-monitor/releases/latest/download/PingMonitor.msi)** from the latest release and run it. It installs for your account only (no admin prompt) into `%LOCALAPPDATA%\Programs\PingMonitor`, adds a Start Menu shortcut, starts Ping Tray Monitor at sign-in, and launches it.
 
 The MSI isn't code-signed, so the first time, SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
 
-Ping Monitor needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 2.6.4 or later (x64), which many Windows 11 PCs already have. If it's missing, Ping Monitor says so when it starts and offers to open the download page.
+Ping Tray Monitor needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 2.6.4 or later (x64), which many Windows 11 PCs already have. If it's missing, Ping Tray Monitor says so when it starts and offers to open the download page.
 
-- **Updates:** Ping Monitor checks GitHub for a new release a minute after it starts and then daily. When there is one, the tray tooltip says so and the tray menu gets **Install update**; choose it (or **Install update** on the Settings tab) and it downloads, installs and restarts itself. **Check for updates** in the menu checks right away. Installing a newer MSI by hand works too.
-- **Starting at sign-in:** on by default. Untick **Start Ping Monitor when I sign in** on the Settings tab to stop it (Task Manager → Startup apps controls the same switch). Updates keep your choice.
-- **Uninstalling:** Settings → Apps → Installed apps → Ping Monitor → Uninstall. Your settings in `%APPDATA%\PingMonitor` are kept.
+- **Updates:** Ping Tray Monitor checks GitHub for a new release a minute after it starts and then daily. When there is one, the tray tooltip says so and the tray menu gets **Install update**; choose it (or **Install update** on the Settings tab) and it downloads, installs and restarts itself. **Check for updates** in the menu checks right away. Installing a newer MSI by hand works too.
+- **Starting at sign-in:** on by default. Untick **Start Ping Tray Monitor when I sign in** on the Settings tab to stop it (Task Manager → Startup apps controls the same switch). Updates keep your choice.
+- **Uninstalling:** Settings → Apps → Installed apps → Ping Tray Monitor → Uninstall. Your settings in `%APPDATA%\PingMonitor` are kept.
 
 ## Settings
 
@@ -62,7 +62,7 @@ pwsh -File install.ps1
 
 ### Microsoft Store package
 
-`scripts/build-msix.ps1` builds `target\msix\PingMonitor.msix`, the package for the Microsoft Store, from the same exe. The manifest is `installer\msix\AppxManifest.xml`; the package identity Partner Center assigns goes in `installer\msix\store.json` (it holds placeholders until the name is reserved). The package is unsigned, because the Store signs it.
+`scripts/build-msix.ps1` builds `target\msix\PingMonitor.msix`, the package for the Microsoft Store, from the same exe. The manifest is `installer\msix\AppxManifest.xml`; `installer\msix\store.json` holds the package identity Partner Center assigned (Store ID `9NPD0ZHFHGTK`). The package is unsigned, because the Store signs it.
 
 The exe notices when it runs from a package and behaves as a Store app should:
 
@@ -70,7 +70,7 @@ The exe notices when it runs from a package and behaves as a Store app should:
 - starting at sign-in is the package's startup task instead of the `Run` key;
 - Windows keeps its settings in the package's own folder, so they're separate from an MSI install's and removed when it's uninstalled.
 
-To try the packaged app, turn on Developer Mode (Settings → System → For developers), quit any other running copy, and run `scripts/build-msix.ps1 -Register`. `Get-AppxPackage *PingMonitor* | Remove-AppxPackage` removes it.
+To try the packaged app, turn on Developer Mode (Settings → System → For developers), quit any other running copy, and run `scripts/build-msix.ps1 -Register`. `Get-AppxPackage *PingTrayMonitor* | Remove-AppxPackage` removes it.
 
 ## Releasing
 

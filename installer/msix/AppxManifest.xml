@@ -22,7 +22,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Ping Monitor</DisplayName>
+    <DisplayName>Ping Tray Monitor</DisplayName>
     <PublisherDisplayName>$(PublisherDisplayName)</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -42,14 +42,14 @@
   <Applications>
     <Application Id="PingMonitor" Executable="ping-monitor.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Ping Monitor"
+        DisplayName="Ping Tray Monitor"
         Description="Shows your current ping in the system tray."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
         <desktop:Extension Category="windows.startupTask">
-          <desktop:StartupTask TaskId="PingMonitorStartup" Enabled="true" DisplayName="Ping Monitor" />
+          <desktop:StartupTask TaskId="PingMonitorStartup" Enabled="true" DisplayName="Ping Tray Monitor" />
         </desktop:Extension>
       </Extensions>
     </Application>

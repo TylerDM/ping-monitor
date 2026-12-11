@@ -1,6 +1,6 @@
 {
-  "$comment": "The package identity Partner Center assigns: Apps and games > Ping Monitor > Product identity. These are placeholders until the name is reserved; a package built with them installs locally but the Store rejects it.",
-  "identityName": "PingMonitor.Placeholder",
-  "publisher": "CN=00000000-0000-0000-0000-000000000000",
-  "publisherDisplayName": "Ping Monitor"
+  "$comment": "The package identity Partner Center assigned (Apps and games > Ping Tray Monitor > Product identity). Store ID 9NPD0ZHFHGTK; package family name tylerdm.PingTrayMonitor_g92errej1jt9e.",
+  "identityName": "tylerdm.PingTrayMonitor",
+  "publisher": "CN=D48DB1C6-F2EF-4552-8CB6-7C14543803C3",
+  "publisherDisplayName": "tylerdm"
 }

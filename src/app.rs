@@ -76,7 +76,7 @@ impl Wake {
     pub fn new() -> windows::core::Result<Self> {
         let sender: Rc<RefCell<Option<LocalSender<Message>>>> = Rc::default();
         let target = Rc::clone(&sender);
-        let window = windows_window::Window::new("Ping Monitor")
+        let window = windows_window::Window::new("Ping Tray Monitor")
             .style(0)
             .visible(false)
             .quit_on_close(false)
@@ -376,7 +376,7 @@ impl PingMonitor {
     fn menu(&self, context: &ApplicationViewContext<Self>) -> Menu {
         let mut items = vec![MenuItem::disabled(
             "title",
-            format!("Ping Monitor {}", update::CURRENT_VERSION),
+            format!("Ping Tray Monitor {}", update::CURRENT_VERSION),
         )];
         if let Some(release) = &self.available {
             items.push(MenuItem::item(

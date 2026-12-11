@@ -13,7 +13,7 @@
     can try the packaged app without signing it. That needs Developer Mode
     (Settings > System > For developers), and the MSI-installed copy must not
     be running, since only one copy runs at a time. Remove it again with
-    Get-AppxPackage *PingMonitor* | Remove-AppxPackage.
+    Get-AppxPackage *PingTrayMonitor* | Remove-AppxPackage.
 
 .EXAMPLE
     ./scripts/build-msix.ps1 -Register

@@ -28,7 +28,7 @@ fn message_box(message: &str, style: MESSAGEBOX_STYLE) {
         MessageBoxW(
             None,
             &HSTRING::from(message),
-            w!("Ping Monitor"),
+            w!("Ping Tray Monitor"),
             MB_OK | style,
         );
     }
@@ -39,7 +39,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         unsafe { CreateMutexW(None, false, w!(r"Local\PingMonitor.SingleInstance")) }?;
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         message_box(
-            "Ping Monitor is already running. Look for it in the notification area.",
+            "Ping Tray Monitor is already running. Look for it in the notification area.",
             MB_ICONINFORMATION,
         );
         return Ok(());
@@ -101,7 +101,10 @@ fn main() {
         if e.is::<Silent>() {
             eprintln!("ping-monitor: {e}");
         } else {
-            message_box(&format!("Ping Monitor failed to start:\n{e}"), MB_ICONERROR);
+            message_box(
+                &format!("Ping Tray Monitor failed to start:\n{e}"),
+                MB_ICONERROR,
+            );
         }
         std::process::exit(1);
     }

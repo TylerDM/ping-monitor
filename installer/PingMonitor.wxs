@@ -1,5 +1,5 @@
 <!--
-  Per-user MSI for Ping Monitor: no admin prompt, installs to
+  Per-user MSI for Ping Tray Monitor: no admin prompt, installs to
   %LOCALAPPDATA%\Programs\PingMonitor, adds a Start Menu shortcut, starts at
   sign-in, and launches the app when it finishes. Installing a newer MSI
   replaces the old version in place; Settings > Apps removes it.
@@ -11,13 +11,13 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!-- UpgradeCode must never change: it is how a new MSI finds the old install. -->
-  <Package Name="Ping Monitor"
+  <Package Name="Ping Tray Monitor"
            Manufacturer="Tyler M"
            Version="$(Version)"
            UpgradeCode="DBD4F0B6-0A38-4CBB-9FBA-31A7BDA0BE11"
            Scope="perUser">
     <MajorUpgrade AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="A newer version of Ping Monitor is already installed." />
+                  DowngradeErrorMessage="A newer version of Ping Tray Monitor is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Shown next to the app in Settings > Apps. -->
@@ -55,7 +55,7 @@
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut">
-        <Shortcut Id="StartMenu" Name="Ping Monitor" Target="[#PingMonitorExe]"
+        <Shortcut Id="StartMenu" Name="Ping Tray Monitor" Target="[#PingMonitorExe]"
                   WorkingDirectory="INSTALLFOLDER"
                   Description="Shows your current ping in the notification area" />
         <RegistryValue Root="HKCU" Key="Software\PingMonitor" Name="StartMenuShortcut"

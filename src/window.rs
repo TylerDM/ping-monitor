@@ -237,7 +237,7 @@ impl Component for MainWindow {
     }
 
     fn view(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
-        context.window_title("Ping Monitor");
+        context.window_title("Ping Tray Monitor");
         let mut visuals = WindowVisuals::new()
             .backdrop(SystemBackdrop::Mica)
             .client_size(WIDTH, HEIGHT)
@@ -289,7 +289,7 @@ impl Component for MainWindow {
         Grid::new()
             .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
             .children((
-                TitleBar::new().title("Ping Monitor").grid_row(0),
+                TitleBar::new().title("Ping Tray Monitor").grid_row(0),
                 tabs,
                 page,
             ))
@@ -445,7 +445,7 @@ impl MainWindow {
                             .spacing(2.0)
                             .vertical_alignment(VerticalAlignment::Center)
                             .children((
-                                body("Start Ping Monitor when I sign in"),
+                                body("Start Ping Tray Monitor when I sign in"),
                                 caption(
                                     "Task Manager's Startup apps page controls the same switch.",
                                 ),
@@ -502,11 +502,11 @@ impl MainWindow {
     }
 
     fn update_card(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
-        let version = body(&format!("Ping Monitor {}", update::CURRENT_VERSION));
+        let version = body(&format!("Ping Tray Monitor {}", update::CURRENT_VERSION));
         if crate::package::is_packaged() {
             return card(StackPanel::new().spacing(2.0).children((
                 version,
-                caption("The Microsoft Store keeps Ping Monitor up to date."),
+                caption("The Microsoft Store keeps Ping Tray Monitor up to date."),
             )));
         }
         let check = |enabled: bool| -> View {
@@ -518,14 +518,14 @@ impl MainWindow {
         };
         let (status, command): (String, View) = match &input.update {
             UpdateStatus::Idle => (
-                "Ping Monitor checks for a new version every day.".into(),
+                "Ping Tray Monitor checks for a new version every day.".into(),
                 check(true),
             ),
             UpdateStatus::Checking => ("Checking for updates…".into(), check(false)),
             UpdateStatus::UpToDate => ("You have the latest version.".into(), check(true)),
             UpdateStatus::Available(release) => (
                 format!(
-                    "Version {} is available. Installing it restarts Ping Monitor.",
+                    "Version {} is available. Installing it restarts Ping Tray Monitor.",
                     release.version
                 ),
                 Button::new()

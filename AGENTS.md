@@ -72,6 +72,13 @@ WinHTTP, DirectWrite, the registry) go through the `windows` crate.
   at sign-in is the manifest's startup task, whose `TaskId` must match
   `TASK_ID` in `src/startup.rs`. Test packaged changes with
   `scripts/build-msix.ps1 -Register` (Developer Mode).
+- **The app is called Ping Tray Monitor** (it was Ping Monitor until 1.0.0;
+  the Store had that name taken). Only shown text uses the new name. Keep the
+  `PingMonitor` / `ping-monitor` identifiers that installed copies depend on:
+  the exe and crate name, `%APPDATA%\PingMonitor` and `%TEMP%\PingMonitor`,
+  the `Run` value and `Software\PingMonitor` key, the single-instance mutex,
+  the `PingMonitor.msi` asset name, the repository URL, and the startup task
+  and package `Application` ids.
 - **Line endings are LF everywhere** except `.bat`/`.cmd`. See
   `.gitattributes`.
 

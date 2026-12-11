@@ -4,7 +4,7 @@
     would be installed (per user, no admin needed). Run it again to update.
 
 .PARAMETER Uninstall
-    Remove Ping Monitor, the same as Settings > Apps. Settings in
+    Remove Ping Tray Monitor, the same as Settings > Apps. Settings in
     %APPDATA%\PingMonitor are kept.
 #>
 param(
@@ -32,11 +32,11 @@ Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'Ping Monitor.l
 if ($Uninstall) {
     $code = Get-InstalledProductCode
     if (-not $code) {
-        Write-Host 'Ping Monitor is not installed.'
+        Write-Host 'Ping Tray Monitor is not installed.'
         return
     }
     Invoke-Msiexec '/x', $code, '/passive'
-    Write-Host 'Ping Monitor uninstalled.'
+    Write-Host 'Ping Tray Monitor uninstalled.'
     return
 }
 

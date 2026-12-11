@@ -54,7 +54,7 @@ fn set_task_enabled(enabled: bool) -> Result<(), String> {
                 .into(),
         ),
         StartupTaskState::DisabledByPolicy => {
-            Err("Your organization doesn't allow Ping Monitor to start at sign-in.".into())
+            Err("Your organization doesn't allow Ping Tray Monitor to start at sign-in.".into())
         }
         _ => Err("Windows didn't turn on starting at sign-in.".into()),
     }
@@ -101,7 +101,7 @@ fn approval_flag() -> Option<u8> {
     (status == ERROR_SUCCESS && size > 0).then_some(data[0])
 }
 
-/// Whether Ping Monitor will start at the next sign-in.
+/// Whether Ping Tray Monitor will start at the next sign-in.
 pub fn is_enabled() -> bool {
     if package::is_packaged() {
         return task_is_enabled();
