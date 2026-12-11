@@ -42,6 +42,22 @@ ping, latency, network monitor, tray, internet connection
 
 © 2026 Tyler M
 
+## Privacy policy (Properties → Privacy policy → Provide privacy policy text)
+
+Partner Center requires one because the package declares `internetClient`.
+
+> Ping Tray Monitor privacy policy
+>
+> Ping Tray Monitor does not collect, store or share any personal information.
+>
+> What the app sends over the network: ICMP echo requests ("pings") to the host you choose in Settings, at the interval you choose. Those requests contain no information about you. The Microsoft Store version makes no other network connections.
+>
+> What the app stores: your settings (the host, ping interval, icon font and weight) in a file on your PC, and the last 12 hours of ping results in memory only, which are discarded when the app exits. Nothing is sent to the developer or to any third party.
+>
+> The app has no accounts, analytics, advertising or tracking.
+>
+> Questions: https://github.com/TylerDM/ping-monitor/issues
+
 ## Restricted capability justification (runFullTrust)
 
 Ping Tray Monitor is a desktop (Win32) tray application written in Rust. It needs runFullTrust to run as a desktop app: it shows a notification-area icon, sends ICMP echo requests through the Windows IP Helper API (IcmpSendEcho), and opens a WinUI 3 window. It doesn't ask for administrator rights.
