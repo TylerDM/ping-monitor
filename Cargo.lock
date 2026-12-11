@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "ping-monitor"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "embed-resource",
