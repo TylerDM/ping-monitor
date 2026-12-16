@@ -492,7 +492,13 @@ impl MainWindow {
                 .into(),
         );
 
-        sections.push(section("Updates", self.update_card(input, context)));
+        // The Store keeps its copies up to date, so the packaged build only
+        // shows the version.
+        sections.push(if crate::package::is_packaged() {
+            section("About", card(Self::version_text()))
+        } else {
+            section("Updates", self.update_card(input, context))
+        });
 
         StackPanel::new()
             .spacing(24.0)
@@ -501,14 +507,12 @@ impl MainWindow {
             .into()
     }
 
+    fn version_text() -> TextBlock {
+        body(&format!("Ping Tray Monitor {}", update::CURRENT_VERSION))
+    }
+
     fn update_card(&self, input: &WindowInput, context: &mut ViewContext<Self>) -> View {
-        let version = body(&format!("Ping Tray Monitor {}", update::CURRENT_VERSION));
-        if crate::package::is_packaged() {
-            return card(StackPanel::new().spacing(2.0).children((
-                version,
-                caption("The Microsoft Store keeps Ping Tray Monitor up to date."),
-            )));
-        }
+        let version = Self::version_text();
         let check = |enabled: bool| -> View {
             Button::new()
                 .is_enabled(enabled)
